@@ -1,0 +1,334 @@
+{
+  "name": "Track Pull Requests",
+  "nodes": [
+    {
+      "name": "Every Minute",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "e69dcba2-2bb8-46f1-a3ad-5585ee003119",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Factory Settings",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "return [{json: {\n  repository: 'YOUR_GITHUB_OWNER/YOUR_REPOSITORY',\n  ownerLogin: 'YOUR_GITHUB_LOGIN',\n  factoryLogin: 'LOGIN_USED_BY_N8N_GITHUB_CREDENTIAL',\n  runner: 'http://host.docker.internal:8000',\n  base: 'main',\n  mode: 'manual', // Change to 'automated' for Basic B.\n}}];"
+      },
+      "id": "3838b1f5-7a7a-4c14-8049-8b0038a796d7",
+      "position": [
+        230,
+        0
+      ]
+    },
+    {
+      "name": "List Issues",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://api.github.com/repos/' + $('Factory Settings').first().json.repository + '/issues?state=all&per_page=100' }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          },
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "page",
+                    "value": "={{ $pageCount + 1 }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ $response.body.length < 100 }}"
+            }
+          }
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi"
+      },
+      "id": "8dec0ada-cbd2-459c-b115-6f1dd3693539",
+      "position": [
+        460,
+        0
+      ]
+    },
+    {
+      "name": "Select Issues for Tracking",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "\nconst states = ['Ideas', 'Refining', 'Ready for approval', 'Approved', 'Building', 'Waiting for you', 'Stuck', 'Your QA', 'Done'];\nconst stateOf = issue => issue.labels.map(label => label.name).filter(name => states.includes(name));\nconst inState = (issue, state) => {\n  const labels = stateOf(issue);\n  return labels.length === 1 && labels[0] === state;\n};\nconst labelsFor = (issue, state) => [\n  ...issue.labels.map(label => label.name).filter(name => !states.includes(name)),\n  state,\n];\nconst factoryIssue = (issue, config) =>\n  !issue.pull_request && issue.user?.login === config.ownerLogin && stateOf(issue).length === 1;\nconst spec = comment => /^<!-- factory-specification after=(\\d+) -->/.exec(comment.body || '') ||\n  (comment.body?.startsWith('<!-- factory-specification -->') ? [null, comment.id] : null);\nconst question = comment => /^<!-- factory-build ([a-f0-9]+) question -->/.test(comment.body || '');\nconst latest = (comments, match, config) => comments\n  .filter(c => c.user?.login === config.factoryLogin && match(c))\n  .sort((a, b) => b.id - a.id)[0];\nconst ownerComments = (comments, after, prefix, config) => comments\n  .filter(c => c.user?.login === config.ownerLogin && c.id > after && c.body?.trim().startsWith(prefix))\n  .sort((a, b) => a.id - b.id);\nconst config = $('Factory Settings').first().json;\nconst issues = $input.all().flatMap(item => item.json.body).filter(issue => factoryIssue(issue, config));\n\nreturn issues.filter(issue => !inState(issue, 'Done') &&\n  (issue.state === 'closed' || inState(issue, 'Your QA') || inState(issue, 'Building')))\n  .map(issue => ({json: {issue}}));\n"
+      },
+      "id": "e147a354-7800-4eef-8acc-c3fff4569ae7",
+      "position": [
+        690,
+        0
+      ]
+    },
+    {
+      "name": "Closed Issues",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "\nconst states = ['Ideas', 'Refining', 'Ready for approval', 'Approved', 'Building', 'Waiting for you', 'Stuck', 'Your QA', 'Done'];\nconst stateOf = issue => issue.labels.map(label => label.name).filter(name => states.includes(name));\nconst inState = (issue, state) => {\n  const labels = stateOf(issue);\n  return labels.length === 1 && labels[0] === state;\n};\nconst labelsFor = (issue, state) => [\n  ...issue.labels.map(label => label.name).filter(name => !states.includes(name)),\n  state,\n];\nconst factoryIssue = (issue, config) =>\n  !issue.pull_request && issue.user?.login === config.ownerLogin && stateOf(issue).length === 1;\nconst spec = comment => /^<!-- factory-specification after=(\\d+) -->/.exec(comment.body || '') ||\n  (comment.body?.startsWith('<!-- factory-specification -->') ? [null, comment.id] : null);\nconst question = comment => /^<!-- factory-build ([a-f0-9]+) question -->/.test(comment.body || '');\nconst latest = (comments, match, config) => comments\n  .filter(c => c.user?.login === config.factoryLogin && match(c))\n  .sort((a, b) => b.id - a.id)[0];\nconst ownerComments = (comments, after, prefix, config) => comments\n  .filter(c => c.user?.login === config.ownerLogin && c.id > after && c.body?.trim().startsWith(prefix))\n  .sort((a, b) => a.id - b.id);\n\nreturn $input.all().flatMap((item,index) => {\n  const {issue} = item.json;\n  return issue.state === 'closed' ?\n    [{json: {issue, labels: labelsFor(issue,'Done')}, pairedItem:{item:index}}] : [];\n});\n"
+      },
+      "id": "aef7650a-18da-422d-9f3f-ba78928df32f",
+      "position": [
+        920,
+        0
+      ]
+    },
+    {
+      "name": "Mark Closed Issues Done",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ 'https://api.github.com/repos/' + $('Factory Settings').first().json.repository + '/issues/' + $json.issue.number }}",
+        "options": {},
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ ({labels: $json.labels}) }}"
+      },
+      "id": "c9f7d6f8-c704-436b-a060-bdd8707d0bee",
+      "position": [
+        1150,
+        0
+      ]
+    },
+    {
+      "name": "Open Issues",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "\nreturn $input.all().flatMap((item,index) => item.json.issue.state === 'open'\n  ? [{json: item.json, pairedItem:{item:index}}] : []);\n"
+      },
+      "id": "e278c878-ecd1-4243-9004-d77a12171622",
+      "position": [
+        1380,
+        0
+      ]
+    },
+    {
+      "name": "Find Issue Branch PRs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://api.github.com/repos/' + $('Factory Settings').first().json.repository + '/pulls?state=all&per_page=100&head=' + encodeURIComponent($('Factory Settings').first().json.repository.split('/')[0] + ':issue-' + $json.issue.number) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          },
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "page",
+                    "value": "={{ $pageCount + 1 }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ $response.body.length < 100 }}"
+            }
+          }
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi"
+      },
+      "id": "311de665-7c58-44c7-8ee8-bca5502dba2d",
+      "position": [
+        1610,
+        0
+      ]
+    },
+    {
+      "name": "Group Pull Requests",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "\nconst rows = $input.all();\nconst grouped = new Map();\nfor (const [index, item] of rows.entries()) {\n  const context = $('Open Issues').itemMatching(index).json;\n  const key = context.issue.number;\n  if (!grouped.has(key)) grouped.set(key, {json: {...context, pulls: []}, pairedItem: {item: index}});\n  grouped.get(key).json.pulls.push(...item.json.body);\n}\nreturn [...grouped.values()];\n"
+      },
+      "id": "aee7dc22-1105-4e55-8ec7-a83b63db15c4",
+      "position": [
+        1840,
+        0
+      ]
+    },
+    {
+      "name": "Choose QA or Done",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "\nconst states = ['Ideas', 'Refining', 'Ready for approval', 'Approved', 'Building', 'Waiting for you', 'Stuck', 'Your QA', 'Done'];\nconst stateOf = issue => issue.labels.map(label => label.name).filter(name => states.includes(name));\nconst inState = (issue, state) => {\n  const labels = stateOf(issue);\n  return labels.length === 1 && labels[0] === state;\n};\nconst labelsFor = (issue, state) => [\n  ...issue.labels.map(label => label.name).filter(name => !states.includes(name)),\n  state,\n];\nconst factoryIssue = (issue, config) =>\n  !issue.pull_request && issue.user?.login === config.ownerLogin && stateOf(issue).length === 1;\nconst spec = comment => /^<!-- factory-specification after=(\\d+) -->/.exec(comment.body || '') ||\n  (comment.body?.startsWith('<!-- factory-specification -->') ? [null, comment.id] : null);\nconst question = comment => /^<!-- factory-build ([a-f0-9]+) question -->/.test(comment.body || '');\nconst latest = (comments, match, config) => comments\n  .filter(c => c.user?.login === config.factoryLogin && match(c))\n  .sort((a, b) => b.id - a.id)[0];\nconst ownerComments = (comments, after, prefix, config) => comments\n  .filter(c => c.user?.login === config.ownerLogin && c.id > after && c.body?.trim().startsWith(prefix))\n  .sort((a, b) => a.id - b.id);\nconst config = $('Factory Settings').first().json;\n\nreturn $input.all().flatMap((item,index) => {\n  const {issue, pulls} = item.json;\n  const matching = pulls.filter(pr => pr.base.ref === config.base && pr.head.repo?.full_name?.toLowerCase() === config.repository.toLowerCase());\n  let state;\n  if (matching.some(pr => pr.merged_at)) state = 'Done';\n  else if (config.mode === 'manual' && inState(issue,'Building') &&\n    matching.some(pr => pr.state === 'open')) state = 'Your QA';\n  return state ? [{json:{issue, labels:labelsFor(issue,state)}, pairedItem:{item:index}}] : [];\n});\n"
+      },
+      "id": "45544981-cb73-40c6-be12-89d01f4215b6",
+      "position": [
+        2070,
+        0
+      ]
+    },
+    {
+      "name": "Update QA or Done",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ 'https://api.github.com/repos/' + $('Factory Settings').first().json.repository + '/issues/' + $json.issue.number }}",
+        "options": {},
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ ({labels: $json.labels}) }}"
+      },
+      "id": "2f73f482-f428-4b55-b463-9cf2214984f2",
+      "position": [
+        2300,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Every Minute": {
+      "main": [
+        [
+          {
+            "node": "Factory Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Factory Settings": {
+      "main": [
+        [
+          {
+            "node": "List Issues",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List Issues": {
+      "main": [
+        [
+          {
+            "node": "Select Issues for Tracking",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select Issues for Tracking": {
+      "main": [
+        [
+          {
+            "node": "Closed Issues",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Open Issues",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Closed Issues": {
+      "main": [
+        [
+          {
+            "node": "Mark Closed Issues Done",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Open Issues": {
+      "main": [
+        [
+          {
+            "node": "Find Issue Branch PRs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Issue Branch PRs": {
+      "main": [
+        [
+          {
+            "node": "Group Pull Requests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Group Pull Requests": {
+      "main": [
+        [
+          {
+            "node": "Choose QA or Done",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Choose QA or Done": {
+      "main": [
+        [
+          {
+            "node": "Update QA or Done",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

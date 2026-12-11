@@ -1,0 +1,852 @@
+{
+  "name": "Collect Results",
+  "nodes": [
+    {
+      "name": "Every Minute",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "61248f2e-7e58-46e3-b1ac-b57cace7cd92",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Factory Settings",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "return [{json: {\n  repository: 'YOUR_GITHUB_OWNER/YOUR_REPOSITORY',\n  ownerLogin: 'YOUR_GITHUB_LOGIN',\n  factoryLogin: 'LOGIN_USED_BY_N8N_GITHUB_CREDENTIAL',\n  runner: 'http://host.docker.internal:8000',\n  base: 'main',\n  mode: 'manual', // Change to 'automated' for Basic B.\n}}];"
+      },
+      "id": "f23eff6c-afd5-4c7f-b2f2-69f656bc8218",
+      "position": [
+        230,
+        0
+      ]
+    },
+    {
+      "name": "Poll Runner",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Factory Settings').first().json.runner + '/builds/current' }}",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "id": "b88751f7-fb5d-44bd-b3bb-e13596658454",
+      "position": [
+        460,
+        0
+      ]
+    },
+    {
+      "name": "Select Finished Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "\nconst {build} = $input.first().json;\nreturn build && build.status !== 'running' ? [{json: {build}}] : [];\n"
+      },
+      "id": "3dba2dc4-c37f-4191-8f2e-5e00e34ec47c",
+      "position": [
+        690,
+        0
+      ]
+    },
+    {
+      "name": "Read Build Issue",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://api.github.com/repos/' + $('Factory Settings').first().json.repository + '/issues/' + $json.build.issue }}",
+        "options": {},
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi"
+      },
+      "id": "4555b2a1-2216-4928-8fd1-ea1810eb2968",
+      "position": [
+        920,
+        0
+      ]
+    },
+    {
+      "name": "Route Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "\nconst states = ['Ideas', 'Refining', 'Ready for approval', 'Approved', 'Building', 'Waiting for you', 'Stuck', 'Your QA', 'Done'];\nconst stateOf = issue => issue.labels.map(label => label.name).filter(name => states.includes(name));\nconst inState = (issue, state) => {\n  const labels = stateOf(issue);\n  return labels.length === 1 && labels[0] === state;\n};\nconst labelsFor = (issue, state) => [\n  ...issue.labels.map(label => label.name).filter(name => !states.includes(name)),\n  state,\n];\nconst factoryIssue = (issue, config) =>\n  !issue.pull_request && issue.user?.login === config.ownerLogin && stateOf(issue).length === 1;\nconst spec = comment => /^<!-- factory-specification after=(\\d+) -->/.exec(comment.body || '') ||\n  (comment.body?.startsWith('<!-- factory-specification -->') ? [null, comment.id] : null);\nconst question = comment => /^<!-- factory-build ([a-f0-9]+) question -->/.test(comment.body || '');\nconst latest = (comments, match, config) => comments\n  .filter(c => c.user?.login === config.factoryLogin && match(c))\n  .sort((a, b) => b.id - a.id)[0];\nconst ownerComments = (comments, after, prefix, config) => comments\n  .filter(c => c.user?.login === config.ownerLogin && c.id > after && c.body?.trim().startsWith(prefix))\n  .sort((a, b) => a.id - b.id);\nconst config = $('Factory Settings').first().json;\n\nconst issue = $input.first().json;\nconst {build} = $('Select Finished Result').first().json;\nconst action = factoryIssue(issue, config) && issue.state === 'open' && inState(issue, 'Building')\n  ? build.status : 'ack';\nconst target = {done: 'Your QA', question: 'Waiting for you', stuck: 'Stuck'}[build.status];\nreturn [{json: {issue, build, action, labels: labelsFor(issue, target)}}];\n"
+      },
+      "id": "5ec34ec6-e97d-41e0-afcd-51208e17f774",
+      "position": [
+        1150,
+        0
+      ]
+    },
+    {
+      "name": "Already Handled or Superseded",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "return $input.all().filter(item => item.json.action === 'ack');"
+      },
+      "id": "76a32128-46c3-428f-bcd9-4e43d63b708d",
+      "position": [
+        1380,
+        0
+      ]
+    },
+    {
+      "name": "Acknowledge Handled Result",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "parameters": {
+        "method": "DELETE",
+        "url": "={{ $('Factory Settings').first().json.runner + '/builds/' + $('Select Finished Result').first().json.build.id }}",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "id": "834f00bb-6c67-40a3-91e4-6b6da30e9471",
+      "position": [
+        1610,
+        0
+      ]
+    },
+    {
+      "name": "Select Successful Build",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "return $input.all().filter(item => item.json.action === 'done');"
+      },
+      "id": "6cef7fd4-619c-4413-bd08-c9f2c357d87c",
+      "position": [
+        1840,
+        0
+      ]
+    },
+    {
+      "name": "Find Open Build PR",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://api.github.com/repos/' + $('Factory Settings').first().json.repository + '/pulls?state=open&per_page=100&head=' + encodeURIComponent($('Factory Settings').first().json.repository.split('/')[0] + ':issue-' + $json.issue.number) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          },
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "page",
+                    "value": "={{ $pageCount + 1 }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ $response.body.length < 100 }}"
+            }
+          }
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi"
+      },
+      "id": "f746d12a-b64e-4a5c-8b13-75d0669ba168",
+      "position": [
+        2070,
+        0
+      ]
+    },
+    {
+      "name": "Decide Whether to Open PR",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const config = $('Factory Settings').first().json;\n\nconst context = $('Select Successful Build').first().json;\nconst existing = $input.all().flatMap(item => item.json.body).some(pr => pr.base.ref === config.base);\nreturn [{json: {...context, existing}}];\n"
+      },
+      "id": "25be8659-4457-4bc4-b7a5-1ebcb180e03f",
+      "position": [
+        2300,
+        0
+      ]
+    },
+    {
+      "name": "Reuse Open PR",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "return $input.all().filter(item => item.json.existing);"
+      },
+      "id": "4a17116b-d8aa-46da-95d3-b9af139ca5f8",
+      "position": [
+        2530,
+        0
+      ]
+    },
+    {
+      "name": "Mark QA for Existing PR",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ 'https://api.github.com/repos/' + $('Factory Settings').first().json.repository + '/issues/' + $json.issue.number }}",
+        "options": {},
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ ({labels: $json.labels}) }}"
+      },
+      "id": "37238653-ee72-47e8-b3ea-5057f5b8cc5a",
+      "position": [
+        2760,
+        0
+      ]
+    },
+    {
+      "name": "Acknowledge With Existing PR",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "parameters": {
+        "method": "DELETE",
+        "url": "={{ $('Factory Settings').first().json.runner + '/builds/' + $('Select Finished Result').first().json.build.id }}",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "id": "864b7d5f-43f7-4bb9-8dfc-59630b5e7253",
+      "position": [
+        2990,
+        0
+      ]
+    },
+    {
+      "name": "Select New PR",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "return $input.all().filter(item => !item.json.existing);"
+      },
+      "id": "566506ef-6227-4b56-9007-6cb24aa8943a",
+      "position": [
+        3220,
+        0
+      ]
+    },
+    {
+      "name": "Open Pull Request",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://api.github.com/repos/' + $('Factory Settings').first().json.repository + '/pulls' }}",
+        "options": {},
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ ({title: $json.issue.title, head: 'issue-' + $json.issue.number, base: $('Factory Settings').first().json.base, body: 'Closes #' + $json.issue.number + '\\n\\n' + $json.build.message}) }}"
+      },
+      "id": "117e7f17-16f6-4080-a489-0a79e08b051b",
+      "position": [
+        3450,
+        0
+      ]
+    },
+    {
+      "name": "Prepare QA Label",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "return [{json: $('Select Successful Build').first().json}];"
+      },
+      "id": "c0c5706d-b14c-4588-81cb-96f050e92a20",
+      "position": [
+        3680,
+        0
+      ]
+    },
+    {
+      "name": "Mark QA for New PR",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ 'https://api.github.com/repos/' + $('Factory Settings').first().json.repository + '/issues/' + $json.issue.number }}",
+        "options": {},
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ ({labels: $json.labels}) }}"
+      },
+      "id": "b94953df-d034-4b53-94b3-b70b934a772b",
+      "position": [
+        3910,
+        0
+      ]
+    },
+    {
+      "name": "Acknowledge With New PR",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "parameters": {
+        "method": "DELETE",
+        "url": "={{ $('Factory Settings').first().json.runner + '/builds/' + $('Select Finished Result').first().json.build.id }}",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "id": "bbc2fdd2-bfec-4d3b-b65f-46e372155529",
+      "position": [
+        4140,
+        0
+      ]
+    },
+    {
+      "name": "Select Question or Failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "return $input.all().filter(item => ['question','stuck'].includes(item.json.action));"
+      },
+      "id": "40db907a-61e4-4ffb-894a-fa8dc22188b1",
+      "position": [
+        4370,
+        0
+      ]
+    },
+    {
+      "name": "Read Comments",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://api.github.com/repos/' + $('Factory Settings').first().json.repository + '/issues/' + $json.issue.number + '/comments?per_page=100' }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          },
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "page",
+                    "value": "={{ $pageCount + 1 }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ $response.body.length < 100 }}"
+            }
+          }
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi"
+      },
+      "id": "d7190503-35da-47e9-8d5e-790e607dd519",
+      "position": [
+        4600,
+        0
+      ]
+    },
+    {
+      "name": "Group Comments",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "\nconst rows = $input.all();\nconst grouped = new Map();\nfor (const [index, item] of rows.entries()) {\n  const context = $('Select Question or Failure').itemMatching(index).json;\n  const key = context.issue.number;\n  if (!grouped.has(key)) grouped.set(key, {json: {...context, comments: []}, pairedItem: {item: index}});\n  grouped.get(key).json.comments.push(...item.json.body);\n}\nreturn [...grouped.values()];\n"
+      },
+      "id": "0a9eeffb-65ba-486c-ae4e-9eebd6d3bae5",
+      "position": [
+        4830,
+        0
+      ]
+    },
+    {
+      "name": "Check for Existing Result Comment",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const config = $('Factory Settings').first().json;\n\nconst context = $input.first().json;\nconst {build, comments} = context;\nconst marker = '<!-- factory-build ' + build.id + ' ' + build.status + ' -->';\nconst existing = comments.some(comment => comment.user?.login === config.factoryLogin &&\n  comment.body?.startsWith(marker));\nconst instructions = build.status === 'question' ? '\\n\\nReply with `Answer:` followed by your answer.' : '';\nreturn [{json: {...context, existing, body: marker + '\\n\\n' + build.message + instructions}}];\n"
+      },
+      "id": "dcc7b228-e1be-4a6d-8a71-86806deeca7e",
+      "position": [
+        5060,
+        0
+      ]
+    },
+    {
+      "name": "Reuse Result Comment",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "return $input.all().filter(item => item.json.existing);"
+      },
+      "id": "a04dad59-bfba-47eb-b7a8-6ec6635517b9",
+      "position": [
+        5290,
+        0
+      ]
+    },
+    {
+      "name": "Set State for Existing Comment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ 'https://api.github.com/repos/' + $('Factory Settings').first().json.repository + '/issues/' + $json.issue.number }}",
+        "options": {},
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ ({labels: $json.labels}) }}"
+      },
+      "id": "3d877e3b-b5ce-47fc-937c-a94a936a85d9",
+      "position": [
+        5520,
+        0
+      ]
+    },
+    {
+      "name": "Acknowledge With Existing Comment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "parameters": {
+        "method": "DELETE",
+        "url": "={{ $('Factory Settings').first().json.runner + '/builds/' + $('Select Finished Result').first().json.build.id }}",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "id": "8a53654d-affe-4695-90c6-e7f59f7781ef",
+      "position": [
+        5750,
+        0
+      ]
+    },
+    {
+      "name": "Select New Result Comment",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "return $input.all().filter(item => !item.json.existing);"
+      },
+      "id": "e5bf54a6-8e36-4a2a-94d7-5fe19221862e",
+      "position": [
+        5980,
+        0
+      ]
+    },
+    {
+      "name": "Post Result Comment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://api.github.com/repos/' + $('Factory Settings').first().json.repository + '/issues/' + $json.issue.number + '/comments' }}",
+        "options": {},
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ ({body: $json.body}) }}"
+      },
+      "id": "7bf2f4ab-3a0b-4616-9a8a-aa6d4d393673",
+      "position": [
+        6210,
+        0
+      ]
+    },
+    {
+      "name": "Prepare Result Label",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "return [{json: $('Check for Existing Result Comment').first().json}];"
+      },
+      "id": "621c53b5-095c-46c8-87c6-41a9d0d7a196",
+      "position": [
+        6440,
+        0
+      ]
+    },
+    {
+      "name": "Set State for New Comment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ 'https://api.github.com/repos/' + $('Factory Settings').first().json.repository + '/issues/' + $json.issue.number }}",
+        "options": {},
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ ({labels: $json.labels}) }}"
+      },
+      "id": "67aaa0cc-24d8-4f28-a7cc-79bf6723021c",
+      "position": [
+        6670,
+        0
+      ]
+    },
+    {
+      "name": "Acknowledge With New Comment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "parameters": {
+        "method": "DELETE",
+        "url": "={{ $('Factory Settings').first().json.runner + '/builds/' + $('Select Finished Result').first().json.build.id }}",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "id": "05551c1b-1ebc-41a7-a563-65f0ae69a5e0",
+      "position": [
+        6900,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Every Minute": {
+      "main": [
+        [
+          {
+            "node": "Factory Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Factory Settings": {
+      "main": [
+        [
+          {
+            "node": "Poll Runner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Poll Runner": {
+      "main": [
+        [
+          {
+            "node": "Select Finished Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select Finished Result": {
+      "main": [
+        [
+          {
+            "node": "Read Build Issue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Build Issue": {
+      "main": [
+        [
+          {
+            "node": "Route Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Result": {
+      "main": [
+        [
+          {
+            "node": "Already Handled or Superseded",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Select Successful Build",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Select Question or Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Already Handled or Superseded": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge Handled Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select Successful Build": {
+      "main": [
+        [
+          {
+            "node": "Find Open Build PR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Open Build PR": {
+      "main": [
+        [
+          {
+            "node": "Decide Whether to Open PR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide Whether to Open PR": {
+      "main": [
+        [
+          {
+            "node": "Reuse Open PR",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Select New PR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reuse Open PR": {
+      "main": [
+        [
+          {
+            "node": "Mark QA for Existing PR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark QA for Existing PR": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge With Existing PR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select New PR": {
+      "main": [
+        [
+          {
+            "node": "Open Pull Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Open Pull Request": {
+      "main": [
+        [
+          {
+            "node": "Prepare QA Label",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare QA Label": {
+      "main": [
+        [
+          {
+            "node": "Mark QA for New PR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark QA for New PR": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge With New PR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select Question or Failure": {
+      "main": [
+        [
+          {
+            "node": "Read Comments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Comments": {
+      "main": [
+        [
+          {
+            "node": "Group Comments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Group Comments": {
+      "main": [
+        [
+          {
+            "node": "Check for Existing Result Comment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check for Existing Result Comment": {
+      "main": [
+        [
+          {
+            "node": "Reuse Result Comment",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Select New Result Comment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reuse Result Comment": {
+      "main": [
+        [
+          {
+            "node": "Set State for Existing Comment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set State for Existing Comment": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge With Existing Comment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select New Result Comment": {
+      "main": [
+        [
+          {
+            "node": "Post Result Comment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post Result Comment": {
+      "main": [
+        [
+          {
+            "node": "Prepare Result Label",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Result Label": {
+      "main": [
+        [
+          {
+            "node": "Set State for New Comment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set State for New Comment": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge With New Comment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

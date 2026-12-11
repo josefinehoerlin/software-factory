@@ -1,0 +1,417 @@
+{
+  "name": "Build Task",
+  "nodes": [
+    {
+      "name": "Every Minute",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "4cd588d7-7734-4c71-8b9f-84f6a5968971",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Factory Settings",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "return [{json: {\n  repository: 'YOUR_GITHUB_OWNER/YOUR_REPOSITORY',\n  ownerLogin: 'YOUR_GITHUB_LOGIN',\n  factoryLogin: 'LOGIN_USED_BY_N8N_GITHUB_CREDENTIAL',\n  runner: 'http://host.docker.internal:8000',\n  base: 'main',\n  mode: 'manual', // Change to 'automated' for Basic B.\n}}];"
+      },
+      "id": "e67311c7-4cab-4a28-9b3c-7a97a97fc2c3",
+      "position": [
+        230,
+        0
+      ]
+    },
+    {
+      "name": "List Issues",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://api.github.com/repos/' + $('Factory Settings').first().json.repository + '/issues?state=open&per_page=100' }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          },
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "page",
+                    "value": "={{ $pageCount + 1 }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ $response.body.length < 100 }}"
+            }
+          }
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi"
+      },
+      "id": "3037fb09-5c45-4ba5-b0a5-35920ed35ce5",
+      "position": [
+        460,
+        0
+      ]
+    },
+    {
+      "name": "Choose One Issue",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "\nconst states = ['Ideas', 'Refining', 'Ready for approval', 'Approved', 'Building', 'Waiting for you', 'Stuck', 'Your QA', 'Done'];\nconst stateOf = issue => issue.labels.map(label => label.name).filter(name => states.includes(name));\nconst inState = (issue, state) => {\n  const labels = stateOf(issue);\n  return labels.length === 1 && labels[0] === state;\n};\nconst labelsFor = (issue, state) => [\n  ...issue.labels.map(label => label.name).filter(name => !states.includes(name)),\n  state,\n];\nconst factoryIssue = (issue, config) =>\n  !issue.pull_request && issue.user?.login === config.ownerLogin && stateOf(issue).length === 1;\nconst spec = comment => /^<!-- factory-specification after=(\\d+) -->/.exec(comment.body || '') ||\n  (comment.body?.startsWith('<!-- factory-specification -->') ? [null, comment.id] : null);\nconst question = comment => /^<!-- factory-build ([a-f0-9]+) question -->/.test(comment.body || '');\nconst latest = (comments, match, config) => comments\n  .filter(c => c.user?.login === config.factoryLogin && match(c))\n  .sort((a, b) => b.id - a.id)[0];\nconst ownerComments = (comments, after, prefix, config) => comments\n  .filter(c => c.user?.login === config.ownerLogin && c.id > after && c.body?.trim().startsWith(prefix))\n  .sort((a, b) => a.id - b.id);\nconst config = $('Factory Settings').first().json;\nconst issues = $input.all().flatMap(item => item.json.body).filter(issue => factoryIssue(issue, config));\n\nconst building = issues.filter(issue => inState(issue, 'Building'));\nif (building.length > 1 || (building.length && config.mode !== 'automated')) return [];\nconst approved = issues.filter(issue => inState(issue, 'Approved')).sort((a,b) => a.number - b.number);\nconst issue = building[0] || approved[0];\nreturn issue ? [{json: {issue}}] : [];\n"
+      },
+      "id": "fac8ec2d-52a8-48c0-bf16-5d87e32472b4",
+      "position": [
+        690,
+        0
+      ]
+    },
+    {
+      "name": "Read Comments",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://api.github.com/repos/' + $('Factory Settings').first().json.repository + '/issues/' + $json.issue.number + '/comments?per_page=100' }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "json"
+            }
+          },
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "page",
+                    "value": "={{ $pageCount + 1 }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ $response.body.length < 100 }}"
+            }
+          }
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi"
+      },
+      "id": "d144892a-03a3-4f98-bbce-e95422e4b3f6",
+      "position": [
+        920,
+        0
+      ]
+    },
+    {
+      "name": "Group Comments",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "\nconst rows = $input.all();\nconst grouped = new Map();\nfor (const [index, item] of rows.entries()) {\n  const context = $('Choose One Issue').itemMatching(index).json;\n  const key = context.issue.number;\n  if (!grouped.has(key)) grouped.set(key, {json: {...context, comments: []}, pairedItem: {item: index}});\n  grouped.get(key).json.comments.push(...item.json.body);\n}\nreturn [...grouped.values()];\n"
+      },
+      "id": "1adcce2c-dc2a-46fd-9e50-ec5774bf9c71",
+      "position": [
+        1150,
+        0
+      ]
+    },
+    {
+      "name": "Prepare Build",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "\nconst states = ['Ideas', 'Refining', 'Ready for approval', 'Approved', 'Building', 'Waiting for you', 'Stuck', 'Your QA', 'Done'];\nconst stateOf = issue => issue.labels.map(label => label.name).filter(name => states.includes(name));\nconst inState = (issue, state) => {\n  const labels = stateOf(issue);\n  return labels.length === 1 && labels[0] === state;\n};\nconst labelsFor = (issue, state) => [\n  ...issue.labels.map(label => label.name).filter(name => !states.includes(name)),\n  state,\n];\nconst factoryIssue = (issue, config) =>\n  !issue.pull_request && issue.user?.login === config.ownerLogin && stateOf(issue).length === 1;\nconst spec = comment => /^<!-- factory-specification after=(\\d+) -->/.exec(comment.body || '') ||\n  (comment.body?.startsWith('<!-- factory-specification -->') ? [null, comment.id] : null);\nconst question = comment => /^<!-- factory-build ([a-f0-9]+) question -->/.test(comment.body || '');\nconst latest = (comments, match, config) => comments\n  .filter(c => c.user?.login === config.factoryLogin && match(c))\n  .sort((a, b) => b.id - a.id)[0];\nconst ownerComments = (comments, after, prefix, config) => comments\n  .filter(c => c.user?.login === config.ownerLogin && c.id > after && c.body?.trim().startsWith(prefix))\n  .sort((a, b) => a.id - b.id);\nconst config = $('Factory Settings').first().json;\n\nconst {issue, comments} = $input.first().json;\nconst specification = latest(comments, spec, config);\nif (!specification) return [];\nconst waiting = latest(comments, question, config);\nconst answers = waiting ? ownerComments(comments, waiting.id, 'Answer:', config) : [];\nconst rework = ownerComments(comments, specification.id, 'Rework:', config);\nconst context = [...answers, ...rework].sort((a,b) => a.id - b.id).map(c => c.body).join('\\n\\n');\nreturn [{json: {issue, labels: labelsFor(issue, 'Building'), specification:\n  (specification.body + '\\n\\nOwner answers and rework notes:\\n' + context).slice(0, 65000)}}];\n"
+      },
+      "id": "0eebddcc-5f1f-4ec2-84ee-b08f21b5a00f",
+      "position": [
+        1380,
+        0
+      ]
+    },
+    {
+      "name": "Select Manual Mode",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const config = $('Factory Settings').first().json;\nreturn config.mode === 'manual' ? $input.all() : [];"
+      },
+      "id": "47addfe8-8f0e-463e-9da1-b389cd2f30e5",
+      "position": [
+        1610,
+        0
+      ]
+    },
+    {
+      "name": "Mark Building for Manual Codex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ 'https://api.github.com/repos/' + $('Factory Settings').first().json.repository + '/issues/' + $json.issue.number }}",
+        "options": {},
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ ({labels: $json.labels}) }}"
+      },
+      "id": "dc36dba4-329a-4658-984b-d3b964aa9b1d",
+      "position": [
+        1840,
+        0
+      ]
+    },
+    {
+      "name": "Select Automated Mode",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const config = $('Factory Settings').first().json;\nreturn config.mode === 'automated' ? $input.all() : [];"
+      },
+      "id": "f0ff6961-e115-4644-bbea-4dcb161cd92d",
+      "position": [
+        2070,
+        0
+      ]
+    },
+    {
+      "name": "Check Runner Slot",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Factory Settings').first().json.runner + '/builds/current' }}",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "id": "8522eb83-d0bc-4856-b57f-2f58af04d8c2",
+      "position": [
+        2300,
+        0
+      ]
+    },
+    {
+      "name": "Available Runner Slot",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "\nconst task = $('Select Automated Mode').first().json;\nreturn !$input.first().json.build ? [{json: task}] : [];\n"
+      },
+      "id": "ea92dad2-313b-439f-bc39-b65f53aa62d4",
+      "position": [
+        2530,
+        0
+      ]
+    },
+    {
+      "name": "Mark Building for Runner",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ 'https://api.github.com/repos/' + $('Factory Settings').first().json.repository + '/issues/' + $json.issue.number }}",
+        "options": {},
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ ({labels: $json.labels}) }}"
+      },
+      "id": "c390342d-3374-455e-887a-00e533cf668d",
+      "position": [
+        2760,
+        0
+      ]
+    },
+    {
+      "name": "Dispatch Build",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Factory Settings').first().json.runner + '/builds' }}",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ ({issue: $json.number, title: $json.title, specification: $('Available Runner Slot').first().json.specification}) }}"
+      },
+      "id": "930a9691-3718-4024-8227-fff469f41312",
+      "position": [
+        2990,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Every Minute": {
+      "main": [
+        [
+          {
+            "node": "Factory Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Factory Settings": {
+      "main": [
+        [
+          {
+            "node": "List Issues",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List Issues": {
+      "main": [
+        [
+          {
+            "node": "Choose One Issue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Choose One Issue": {
+      "main": [
+        [
+          {
+            "node": "Read Comments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Comments": {
+      "main": [
+        [
+          {
+            "node": "Group Comments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Group Comments": {
+      "main": [
+        [
+          {
+            "node": "Prepare Build",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Build": {
+      "main": [
+        [
+          {
+            "node": "Select Manual Mode",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Select Automated Mode",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select Manual Mode": {
+      "main": [
+        [
+          {
+            "node": "Mark Building for Manual Codex",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select Automated Mode": {
+      "main": [
+        [
+          {
+            "node": "Check Runner Slot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Runner Slot": {
+      "main": [
+        [
+          {
+            "node": "Available Runner Slot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Available Runner Slot": {
+      "main": [
+        [
+          {
+            "node": "Mark Building for Runner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Building for Runner": {
+      "main": [
+        [
+          {
+            "node": "Dispatch Build",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
