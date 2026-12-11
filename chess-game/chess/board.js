@@ -1,4 +1,5 @@
 const board = document.querySelector("#board");
+const turnStatus = document.querySelector("#turn-status");
 const boardSize = 8;
 const files = "abcdefgh";
 const backRank = ["rook", "knight", "bishop", "queen", "king", "bishop", "knight", "rook"];
@@ -14,6 +15,7 @@ const pieceSymbols = {
 const startingRanks = [backRank, pawnRank, [], [], [], [], pawnRank, backRank];
 const squares = [];
 let selection = null;
+let currentSide = "white";
 
 function pathIsClear(from, rowIndex, columnIndex) {
   const rowStep = Math.sign(rowIndex - from.rowIndex);
@@ -102,7 +104,7 @@ for (let rowIndex = 0; rowIndex < boardSize; rowIndex++) {
     square.addEventListener("click", () => {
       const piece = square.firstElementChild;
       if (!selection) {
-        if (piece) {
+        if (piece?.dataset.side === currentSide) {
           selection = { square, coordinate, piece, rowIndex, columnIndex };
           square.classList.add("selected");
         }
@@ -117,6 +119,8 @@ for (let rowIndex = 0; rowIndex < boardSize; rowIndex++) {
         square.append(selection.piece);
         square.setAttribute("aria-label", `${coordinate}, ${selection.piece.dataset.description}`);
         selection.square.setAttribute("aria-label", selection.coordinate);
+        currentSide = currentSide === "white" ? "black" : "white";
+        turnStatus.textContent = currentSide === "white" ? "White’s turn" : "Black’s turn";
       }
       selection.square.classList.remove("selected");
       selection = null;
