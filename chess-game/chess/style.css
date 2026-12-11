@@ -7,6 +7,7 @@ body {
 
 #board {
   width: min(32rem, 90vw, 90vh);
+  container-type: inline-size;
 }
 
 .row {
@@ -16,6 +17,24 @@ body {
 
 .square {
   aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+}
+
+.piece {
+  font-family: "DejaVu Sans", "Segoe UI Symbol", "Apple Symbols", serif;
+  font-size: 10cqi;
+  line-height: 1;
+  -webkit-text-stroke: 0.15cqi #181818;
+  paint-order: stroke fill;
+}
+
+.piece.white {
+  color: #fff;
+}
+
+.piece.black {
+  color: #181818;
 }
 
 .light {
