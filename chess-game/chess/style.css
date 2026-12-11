@@ -44,3 +44,8 @@ body {
 .dark {
   background-color: #8b5e3c;
 }
+
+.square.selected {
+  outline: 0.4rem solid #2164a5;
+  outline-offset: -0.4rem;
+}
