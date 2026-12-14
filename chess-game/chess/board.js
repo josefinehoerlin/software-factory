@@ -1,5 +1,6 @@
 const board = document.querySelector("#board");
 const turnStatus = document.querySelector("#turn-status");
+const restartButton = document.querySelector("#restart");
 const boardSize = 8;
 const files = "abcdefgh";
 const backRank = ["rook", "knight", "bishop", "queen", "king", "bishop", "knight", "rook"];
@@ -16,6 +17,38 @@ const startingRanks = [backRank, pawnRank, [], [], [], [], pawnRank, backRank];
 const squares = [];
 let selection = null;
 let currentSide = "white";
+
+function restartGame() {
+  selection?.square.classList.remove("selected");
+  selection = null;
+  currentSide = "white";
+  turnStatus.textContent = "White’s turn";
+
+  for (let rowIndex = 0; rowIndex < boardSize; rowIndex++) {
+    const rank = boardSize - rowIndex;
+    const side = rank >= 7 ? "black" : "white";
+
+    for (let columnIndex = 0; columnIndex < boardSize; columnIndex++) {
+      const square = squares[rowIndex][columnIndex];
+      const coordinate = `${files[columnIndex]}${rank}`;
+      const pieceType = startingRanks[rowIndex][columnIndex];
+      square.replaceChildren();
+      square.setAttribute("aria-label", coordinate);
+
+      if (pieceType) {
+        const piece = document.createElement("span");
+        piece.className = `piece ${side}`;
+        piece.dataset.side = side;
+        piece.dataset.type = pieceType;
+        piece.dataset.description = `${side} ${pieceType}`;
+        piece.setAttribute("aria-hidden", "true");
+        piece.textContent = pieceSymbols[pieceType];
+        square.append(piece);
+        square.setAttribute("aria-label", `${coordinate}, ${piece.dataset.description}`);
+      }
+    }
+  }
+}
 
 function pathIsClear(from, rowIndex, columnIndex) {
   const rowStep = Math.sign(rowIndex - from.rowIndex);
@@ -77,7 +110,6 @@ for (let rowIndex = 0; rowIndex < boardSize; rowIndex++) {
   row.className = "row";
   row.setAttribute("role", "row");
   const rank = boardSize - rowIndex;
-  const side = rank >= 7 ? "black" : "white";
 
   for (let columnIndex = 0; columnIndex < boardSize; columnIndex++) {
     const square = document.createElement("div");
@@ -86,20 +118,6 @@ for (let rowIndex = 0; rowIndex < boardSize; rowIndex++) {
     square.className = `square ${color}`;
     square.setAttribute("role", "cell");
     const coordinate = `${files[columnIndex]}${rank}`;
-    const pieceType = startingRanks[rowIndex][columnIndex];
-    square.setAttribute("aria-label", coordinate);
-
-    if (pieceType) {
-      const piece = document.createElement("span");
-      piece.className = `piece ${side}`;
-      piece.dataset.side = side;
-      piece.dataset.type = pieceType;
-      piece.dataset.description = `${side} ${pieceType}`;
-      piece.setAttribute("aria-hidden", "true");
-      piece.textContent = pieceSymbols[pieceType];
-      square.append(piece);
-      square.setAttribute("aria-label", `${coordinate}, ${piece.dataset.description}`);
-    }
 
     square.addEventListener("click", () => {
       const piece = square.firstElementChild;
@@ -131,3 +149,6 @@ for (let rowIndex = 0; rowIndex < boardSize; rowIndex++) {
 
   board.append(row);
 }
+
+restartButton.addEventListener("click", restartGame);
+restartGame();
