@@ -2,9 +2,6 @@
   "name": "Collect Results",
   "nodes": [
     {
-      "name": "Every Minute",
-      "type": "n8n-nodes-base.scheduleTrigger",
-      "typeVersion": 1.4,
       "parameters": {
         "rule": {
           "interval": [
@@ -15,135 +12,134 @@
           ]
         }
       },
-      "id": "61248f2e-7e58-46e3-b1ac-b57cace7cd92",
+      "name": "Every Minute",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "id": "ea47ac82-b923-4db8-a1d1-66dcf7ae48ce",
       "position": [
         0,
         0
       ]
     },
     {
+      "parameters": {
+        "jsCode": "return [{json: {\n  repository: 'josefinehoerlin/software-factory',\n  ownerLogin: 'josefinehoerlin',\n  factoryLogin: 'josefinehoerlin',\n  runner: 'http://host.docker.internal:8000',\n  base: 'main',\n  mode: 'automated',\n}}];"
+      },
       "name": "Factory Settings",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "parameters": {
-        "jsCode": "return [{json: {\n  repository: 'YOUR_GITHUB_OWNER/YOUR_REPOSITORY',\n  ownerLogin: 'YOUR_GITHUB_LOGIN',\n  factoryLogin: 'LOGIN_USED_BY_N8N_GITHUB_CREDENTIAL',\n  runner: 'http://host.docker.internal:8000',\n  base: 'main',\n  mode: 'manual', // Change to 'automated' for Basic B.\n}}];"
-      },
-      "id": "f23eff6c-afd5-4c7f-b2f2-69f656bc8218",
+      "id": "76f32387-3130-4091-8b26-6aeb2ef42156",
       "position": [
-        230,
+        240,
         0
       ]
     },
     {
+      "parameters": {
+        "url": "={{ $('Factory Settings').first().json.runner + '/builds/current' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
       "name": "Poll Runner",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
-      "parameters": {
-        "method": "GET",
-        "url": "={{ $('Factory Settings').first().json.runner + '/builds/current' }}",
-        "options": {},
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth"
-      },
-      "id": "b88751f7-fb5d-44bd-b3bb-e13596658454",
+      "id": "dbdfb7c5-bb63-45f6-9530-f2e7365d3d94",
       "position": [
-        460,
+        464,
         0
       ]
     },
     {
-      "name": "Select Finished Result",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
       "parameters": {
         "jsCode": "\nconst {build} = $input.first().json;\nreturn build && build.status !== 'running' ? [{json: {build}}] : [];\n"
       },
-      "id": "3dba2dc4-c37f-4191-8f2e-5e00e34ec47c",
+      "name": "Select Finished Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "id": "08be785d-196e-4afc-9a22-2128c8c1e4a2",
       "position": [
-        690,
+        704,
         0
       ]
     },
     {
+      "parameters": {
+        "url": "={{ 'https://api.github.com/repos/' + $('Factory Settings').first().json.repository + '/issues/' + $json.build.issue }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {}
+      },
       "name": "Read Build Issue",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
-      "parameters": {
-        "method": "GET",
-        "url": "={{ 'https://api.github.com/repos/' + $('Factory Settings').first().json.repository + '/issues/' + $json.build.issue }}",
-        "options": {},
-        "authentication": "predefinedCredentialType",
-        "nodeCredentialType": "githubApi"
-      },
-      "id": "4555b2a1-2216-4928-8fd1-ea1810eb2968",
+      "id": "b0f3b6e7-404e-4ca2-99f0-5a40ba121e7a",
       "position": [
-        920,
+        928,
         0
       ]
     },
     {
-      "name": "Route Result",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
       "parameters": {
         "jsCode": "\nconst states = ['Ideas', 'Refining', 'Ready for approval', 'Approved', 'Building', 'Waiting for you', 'Stuck', 'Your QA', 'Done'];\nconst stateOf = issue => issue.labels.map(label => label.name).filter(name => states.includes(name));\nconst inState = (issue, state) => {\n  const labels = stateOf(issue);\n  return labels.length === 1 && labels[0] === state;\n};\nconst labelsFor = (issue, state) => [\n  ...issue.labels.map(label => label.name).filter(name => !states.includes(name)),\n  state,\n];\nconst factoryIssue = (issue, config) =>\n  !issue.pull_request && issue.user?.login === config.ownerLogin && stateOf(issue).length === 1;\nconst spec = comment => /^<!-- factory-specification after=(\\d+) -->/.exec(comment.body || '') ||\n  (comment.body?.startsWith('<!-- factory-specification -->') ? [null, comment.id] : null);\nconst question = comment => /^<!-- factory-build ([a-f0-9]+) question -->/.test(comment.body || '');\nconst latest = (comments, match, config) => comments\n  .filter(c => c.user?.login === config.factoryLogin && match(c))\n  .sort((a, b) => b.id - a.id)[0];\nconst ownerComments = (comments, after, prefix, config) => comments\n  .filter(c => c.user?.login === config.ownerLogin && c.id > after && c.body?.trim().startsWith(prefix))\n  .sort((a, b) => a.id - b.id);\nconst config = $('Factory Settings').first().json;\n\nconst issue = $input.first().json;\nconst {build} = $('Select Finished Result').first().json;\nconst action = factoryIssue(issue, config) && issue.state === 'open' && inState(issue, 'Building')\n  ? build.status : 'ack';\nconst target = {done: 'Your QA', question: 'Waiting for you', stuck: 'Stuck'}[build.status];\nreturn [{json: {issue, build, action, labels: labelsFor(issue, target)}}];\n"
       },
-      "id": "5ec34ec6-e97d-41e0-afcd-51208e17f774",
+      "name": "Route Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "id": "1da9f172-f0bb-408c-b48c-109a05cfc8bc",
       "position": [
-        1150,
+        1152,
         0
       ]
     },
     {
-      "name": "Already Handled or Superseded",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
       "parameters": {
         "jsCode": "return $input.all().filter(item => item.json.action === 'ack');"
       },
-      "id": "76a32128-46c3-428f-bcd9-4e43d63b708d",
+      "name": "Already Handled or Superseded",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "id": "4ed05192-9185-4dc4-916c-50f4d1e24192",
       "position": [
-        1380,
+        1392,
         0
       ]
     },
     {
-      "name": "Acknowledge Handled Result",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.5,
       "parameters": {
         "method": "DELETE",
         "url": "={{ $('Factory Settings').first().json.runner + '/builds/' + $('Select Finished Result').first().json.build.id }}",
-        "options": {},
         "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth"
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
       },
-      "id": "834f00bb-6c67-40a3-91e4-6b6da30e9471",
+      "name": "Acknowledge Handled Result",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "id": "e619dd64-5067-4e96-8689-b066f7f276bb",
       "position": [
-        1610,
+        1616,
         0
       ]
     },
     {
-      "name": "Select Successful Build",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
       "parameters": {
         "jsCode": "return $input.all().filter(item => item.json.action === 'done');"
       },
-      "id": "6cef7fd4-619c-4413-bd08-c9f2c357d87c",
+      "name": "Select Successful Build",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "id": "33878dcd-2588-44ae-b285-d7d5dd67ab7e",
       "position": [
         1840,
         0
       ]
     },
     {
-      "name": "Find Open Build PR",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.5,
       "parameters": {
-        "method": "GET",
         "url": "={{ 'https://api.github.com/repos/' + $('Factory Settings').first().json.repository + '/pulls?state=open&per_page=100&head=' + encodeURIComponent($('Factory Settings').first().json.repository.split('/')[0] + ':issue-' + $json.issue.number) }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
         "options": {
           "response": {
             "response": {
@@ -153,13 +149,12 @@
           },
           "pagination": {
             "pagination": {
-              "paginationMode": "updateAParameterInEachRequest",
               "parameters": {
                 "parameters": [
                   {
-                    "type": "qs",
                     "name": "page",
-                    "value": "={{ $pageCount + 1 }}"
+                    "value": "={{ $pageCount + 1 }}",
+                    "type": "qs"
                   }
                 ]
               },
@@ -167,182 +162,181 @@
               "completeExpression": "={{ $response.body.length < 100 }}"
             }
           }
-        },
-        "authentication": "predefinedCredentialType",
-        "nodeCredentialType": "githubApi"
+        }
       },
-      "id": "f746d12a-b64e-4a5c-8b13-75d0669ba168",
+      "name": "Find Open Build PR",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "id": "6fb60eec-0951-48ce-a7cb-4655ecf0fff2",
       "position": [
-        2070,
+        2080,
         0
       ]
     },
     {
-      "name": "Decide Whether to Open PR",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
       "parameters": {
         "jsCode": "const config = $('Factory Settings').first().json;\n\nconst context = $('Select Successful Build').first().json;\nconst existing = $input.all().flatMap(item => item.json.body).some(pr => pr.base.ref === config.base);\nreturn [{json: {...context, existing}}];\n"
       },
-      "id": "25be8659-4457-4bc4-b7a5-1ebcb180e03f",
+      "name": "Decide Whether to Open PR",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "id": "b995ec40-ec7d-4c26-8e42-c8b5a51ce46a",
       "position": [
-        2300,
+        2304,
         0
       ]
     },
     {
-      "name": "Reuse Open PR",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
       "parameters": {
         "jsCode": "return $input.all().filter(item => item.json.existing);"
       },
-      "id": "4a17116b-d8aa-46da-95d3-b9af139ca5f8",
+      "name": "Reuse Open PR",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "id": "21683d9c-226c-4d5c-8ba9-1b32ba63b300",
       "position": [
-        2530,
+        2544,
         0
       ]
     },
     {
-      "name": "Mark QA for Existing PR",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.5,
       "parameters": {
         "method": "PATCH",
         "url": "={{ 'https://api.github.com/repos/' + $('Factory Settings').first().json.repository + '/issues/' + $json.issue.number }}",
-        "options": {},
         "authentication": "predefinedCredentialType",
         "nodeCredentialType": "githubApi",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ ({labels: $json.labels}) }}"
+        "jsonBody": "={{ ({labels: $json.labels}) }}",
+        "options": {}
       },
-      "id": "37238653-ee72-47e8-b3ea-5057f5b8cc5a",
+      "name": "Mark QA for Existing PR",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "id": "ebfd4e3d-7016-4319-94bb-41817f532456",
       "position": [
-        2760,
+        2768,
         0
       ]
     },
     {
-      "name": "Acknowledge With Existing PR",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.5,
       "parameters": {
         "method": "DELETE",
         "url": "={{ $('Factory Settings').first().json.runner + '/builds/' + $('Select Finished Result').first().json.build.id }}",
-        "options": {},
         "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth"
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
       },
-      "id": "864b7d5f-43f7-4bb9-8dfc-59630b5e7253",
+      "name": "Acknowledge With Existing PR",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "id": "3a1cd011-2ebe-49ab-a2e6-cf08e185abdd",
       "position": [
-        2990,
+        2992,
         0
       ]
     },
     {
-      "name": "Select New PR",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
       "parameters": {
         "jsCode": "return $input.all().filter(item => !item.json.existing);"
       },
-      "id": "566506ef-6227-4b56-9007-6cb24aa8943a",
+      "name": "Select New PR",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "id": "0b1926fb-bb32-4b05-a662-1ea3c6c822ae",
       "position": [
-        3220,
+        3232,
         0
       ]
     },
     {
-      "name": "Open Pull Request",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.5,
       "parameters": {
         "method": "POST",
         "url": "={{ 'https://api.github.com/repos/' + $('Factory Settings').first().json.repository + '/pulls' }}",
-        "options": {},
         "authentication": "predefinedCredentialType",
         "nodeCredentialType": "githubApi",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ ({title: $json.issue.title, head: 'issue-' + $json.issue.number, base: $('Factory Settings').first().json.base, body: 'Closes #' + $json.issue.number + '\\n\\n' + $json.build.message}) }}"
+        "jsonBody": "={{ ({title: $json.issue.title, head: 'issue-' + $json.issue.number, base: $('Factory Settings').first().json.base, body: 'Closes #' + $json.issue.number + '\\n\\n' + $json.build.message}) }}",
+        "options": {}
       },
-      "id": "117e7f17-16f6-4080-a489-0a79e08b051b",
+      "name": "Open Pull Request",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "id": "0e9c8a8b-1340-426c-a530-a38cbeb3df61",
       "position": [
-        3450,
+        3456,
         0
       ]
     },
     {
-      "name": "Prepare QA Label",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
       "parameters": {
         "jsCode": "return [{json: $('Select Successful Build').first().json}];"
       },
-      "id": "c0c5706d-b14c-4588-81cb-96f050e92a20",
+      "name": "Prepare QA Label",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "id": "0f826809-6370-425c-aae1-dbc714227d27",
       "position": [
         3680,
         0
       ]
     },
     {
-      "name": "Mark QA for New PR",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.5,
       "parameters": {
         "method": "PATCH",
         "url": "={{ 'https://api.github.com/repos/' + $('Factory Settings').first().json.repository + '/issues/' + $json.issue.number }}",
-        "options": {},
         "authentication": "predefinedCredentialType",
         "nodeCredentialType": "githubApi",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ ({labels: $json.labels}) }}"
+        "jsonBody": "={{ ({labels: $json.labels}) }}",
+        "options": {}
       },
-      "id": "b94953df-d034-4b53-94b3-b70b934a772b",
+      "name": "Mark QA for New PR",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "id": "2bdcd2a1-f522-4622-ae87-5b711db63a13",
       "position": [
-        3910,
+        3920,
         0
       ]
     },
     {
-      "name": "Acknowledge With New PR",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.5,
       "parameters": {
         "method": "DELETE",
         "url": "={{ $('Factory Settings').first().json.runner + '/builds/' + $('Select Finished Result').first().json.build.id }}",
-        "options": {},
         "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth"
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
       },
-      "id": "bbc2fdd2-bfec-4d3b-b65f-46e372155529",
+      "name": "Acknowledge With New PR",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "id": "8f30b64d-7f0d-4c4f-a3cc-633875c73dd9",
       "position": [
-        4140,
+        4144,
         0
       ]
     },
     {
-      "name": "Select Question or Failure",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
       "parameters": {
         "jsCode": "return $input.all().filter(item => ['question','stuck'].includes(item.json.action));"
       },
-      "id": "40db907a-61e4-4ffb-894a-fa8dc22188b1",
+      "name": "Select Question or Failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "id": "93a74711-1ddd-4fd3-b843-e2d398e4ea77",
       "position": [
-        4370,
+        4384,
         0
       ]
     },
     {
-      "name": "Read Comments",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.5,
       "parameters": {
-        "method": "GET",
         "url": "={{ 'https://api.github.com/repos/' + $('Factory Settings').first().json.repository + '/issues/' + $json.issue.number + '/comments?per_page=100' }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
         "options": {
           "response": {
             "response": {
@@ -352,13 +346,12 @@
           },
           "pagination": {
             "pagination": {
-              "paginationMode": "updateAParameterInEachRequest",
               "parameters": {
                 "parameters": [
                   {
-                    "type": "qs",
                     "name": "page",
-                    "value": "={{ $pageCount + 1 }}"
+                    "value": "={{ $pageCount + 1 }}",
+                    "type": "qs"
                   }
                 ]
               },
@@ -366,176 +359,178 @@
               "completeExpression": "={{ $response.body.length < 100 }}"
             }
           }
-        },
-        "authentication": "predefinedCredentialType",
-        "nodeCredentialType": "githubApi"
+        }
       },
-      "id": "d7190503-35da-47e9-8d5e-790e607dd519",
+      "name": "Read Comments",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "id": "322b1801-3aec-465b-a591-15270256e3a8",
       "position": [
-        4600,
+        4608,
         0
       ]
     },
     {
-      "name": "Group Comments",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
       "parameters": {
         "jsCode": "\nconst rows = $input.all();\nconst grouped = new Map();\nfor (const [index, item] of rows.entries()) {\n  const context = $('Select Question or Failure').itemMatching(index).json;\n  const key = context.issue.number;\n  if (!grouped.has(key)) grouped.set(key, {json: {...context, comments: []}, pairedItem: {item: index}});\n  grouped.get(key).json.comments.push(...item.json.body);\n}\nreturn [...grouped.values()];\n"
       },
-      "id": "0a9eeffb-65ba-486c-ae4e-9eebd6d3bae5",
+      "name": "Group Comments",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "id": "04c1c2a3-376f-42cb-9e41-c184364178f7",
       "position": [
-        4830,
+        4832,
         0
       ]
     },
     {
-      "name": "Check for Existing Result Comment",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
       "parameters": {
         "jsCode": "const config = $('Factory Settings').first().json;\n\nconst context = $input.first().json;\nconst {build, comments} = context;\nconst marker = '<!-- factory-build ' + build.id + ' ' + build.status + ' -->';\nconst existing = comments.some(comment => comment.user?.login === config.factoryLogin &&\n  comment.body?.startsWith(marker));\nconst instructions = build.status === 'question' ? '\\n\\nReply with `Answer:` followed by your answer.' : '';\nreturn [{json: {...context, existing, body: marker + '\\n\\n' + build.message + instructions}}];\n"
       },
-      "id": "dcc7b228-e1be-4a6d-8a71-86806deeca7e",
+      "name": "Check for Existing Result Comment",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "id": "c8f211f5-7eca-4482-b89b-0e53f4b2e9d6",
       "position": [
-        5060,
+        5072,
         0
       ]
     },
     {
-      "name": "Reuse Result Comment",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
       "parameters": {
         "jsCode": "return $input.all().filter(item => item.json.existing);"
       },
-      "id": "a04dad59-bfba-47eb-b7a8-6ec6635517b9",
+      "name": "Reuse Result Comment",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "id": "a054a41f-d001-4155-8297-7ddc6ffa6a69",
       "position": [
-        5290,
+        5296,
         0
       ]
     },
     {
-      "name": "Set State for Existing Comment",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.5,
       "parameters": {
         "method": "PATCH",
         "url": "={{ 'https://api.github.com/repos/' + $('Factory Settings').first().json.repository + '/issues/' + $json.issue.number }}",
-        "options": {},
         "authentication": "predefinedCredentialType",
         "nodeCredentialType": "githubApi",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ ({labels: $json.labels}) }}"
+        "jsonBody": "={{ ({labels: $json.labels}) }}",
+        "options": {}
       },
-      "id": "3d877e3b-b5ce-47fc-937c-a94a936a85d9",
+      "name": "Set State for Existing Comment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "id": "d956809b-1592-456c-bbcd-98be6b27ec44",
       "position": [
         5520,
         0
       ]
     },
     {
+      "parameters": {
+        "method": "DELETE",
+        "url": "={{ $('Factory Settings').first().json.runner + '/builds/' + $('Select Finished Result').first().json.build.id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
       "name": "Acknowledge With Existing Comment",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
-      "parameters": {
-        "method": "DELETE",
-        "url": "={{ $('Factory Settings').first().json.runner + '/builds/' + $('Select Finished Result').first().json.build.id }}",
-        "options": {},
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth"
-      },
-      "id": "8a53654d-affe-4695-90c6-e7f59f7781ef",
+      "id": "f963fa40-5316-4383-8c99-7850d25ce456",
       "position": [
-        5750,
+        5760,
         0
       ]
     },
     {
-      "name": "Select New Result Comment",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
       "parameters": {
         "jsCode": "return $input.all().filter(item => !item.json.existing);"
       },
-      "id": "e5bf54a6-8e36-4a2a-94d7-5fe19221862e",
+      "name": "Select New Result Comment",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "id": "f76aea5f-002f-433f-8ca0-48e4f7c5a72e",
       "position": [
-        5980,
+        5984,
         0
       ]
     },
     {
-      "name": "Post Result Comment",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.5,
       "parameters": {
         "method": "POST",
         "url": "={{ 'https://api.github.com/repos/' + $('Factory Settings').first().json.repository + '/issues/' + $json.issue.number + '/comments' }}",
-        "options": {},
         "authentication": "predefinedCredentialType",
         "nodeCredentialType": "githubApi",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ ({body: $json.body}) }}"
+        "jsonBody": "={{ ({body: $json.body}) }}",
+        "options": {}
       },
-      "id": "7bf2f4ab-3a0b-4616-9a8a-aa6d4d393673",
+      "name": "Post Result Comment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "id": "d019468a-3780-4014-8732-395e1c9c2027",
       "position": [
-        6210,
+        6224,
         0
       ]
     },
     {
-      "name": "Prepare Result Label",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
       "parameters": {
         "jsCode": "return [{json: $('Check for Existing Result Comment').first().json}];"
       },
-      "id": "621c53b5-095c-46c8-87c6-41a9d0d7a196",
+      "name": "Prepare Result Label",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "id": "d92abbf0-c936-4fb7-af51-6fd8722cafa2",
       "position": [
-        6440,
+        6448,
         0
       ]
     },
     {
-      "name": "Set State for New Comment",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.5,
       "parameters": {
         "method": "PATCH",
         "url": "={{ 'https://api.github.com/repos/' + $('Factory Settings').first().json.repository + '/issues/' + $json.issue.number }}",
-        "options": {},
         "authentication": "predefinedCredentialType",
         "nodeCredentialType": "githubApi",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ ({labels: $json.labels}) }}"
+        "jsonBody": "={{ ({labels: $json.labels}) }}",
+        "options": {}
       },
-      "id": "67aaa0cc-24d8-4f28-a7cc-79bf6723021c",
+      "name": "Set State for New Comment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "id": "021207b0-aacf-4df5-869b-5fd68261bb0d",
       "position": [
-        6670,
+        6672,
         0
       ]
     },
     {
-      "name": "Acknowledge With New Comment",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.5,
       "parameters": {
         "method": "DELETE",
         "url": "={{ $('Factory Settings').first().json.runner + '/builds/' + $('Select Finished Result').first().json.build.id }}",
-        "options": {},
         "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth"
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
       },
-      "id": "05551c1b-1ebc-41a7-a563-65f0ae69a5e0",
+      "name": "Acknowledge With New Comment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "id": "d6d5812e-af2d-49e8-8c05-43d175f23cd1",
       "position": [
-        6900,
+        6912,
         0
       ]
     }
   ],
+  "pinData": {},
   "connections": {
     "Every Minute": {
       "main": [
@@ -846,7 +841,14 @@
   },
   "active": false,
   "settings": {
-    "executionOrder": "v1"
+    "executionOrder": "v1",
+    "binaryMode": "separate"
   },
-  "pinData": {}
+  "versionId": "8911fce1-846d-479f-8ddb-acb3b2b8f90f",
+  "meta": {
+    "instanceId": "79aa9af271d4a140cdf70be5b87df783a73a20862acf7e09af01f352a0e73458"
+  },
+  "nodeGroups": [],
+  "id": "TiAKeBGHgJAud8sV",
+  "tags": []
 }
