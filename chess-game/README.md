@@ -1,4 +1,8 @@
-# Chess game
+# Chess Game
 
-This folder will contain the chess game’s source code, assets, and tests.
+This chess game was developed using the automated
+task-based workflow of the Software Factory.
 
+## Screenshot
+
+![Chess Game](screenshot.png)
